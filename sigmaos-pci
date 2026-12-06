@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# sigmaos-pci — PCI/USB device inspector for SigmaOS.
+# Wraps lspci/lsusb with sysfs fallback and class/vendor filtering.
+# Inspired by `lspci -tv`, `lsusb -t`, and hardinfo device tabs.
+#
+# Commands:
+#   sigmaos-pci                 Tree of PCI devices (class/vendor/device)
+#   sigmaos-pci list [FILTER]   Flat list, optional substring filter
+#   sigmaos-pci usb             USB device tree
+#   sigmaos-pci drivers         Bound kernel drivers per device
+#   sigmaos-pci gpu|net|storage|usb Filter by device class
+#   -h, --help                  Show this help
+#
+# Exit code: 0 ok, 1 usage, 2 pciutils/usbutils missing.
+
+set -u
+PROG="sigmaos-pci"
+LSPCI="${SIGMAOS_LSPCI:-lspci}"
+LSUSB="${SIGMAOS_LSUSB:-lsusb}"
+SYSFS_PCI="${SIGMAOS_SYSFS_PCI:-/sys/bus/pci/devices}"
+
+usage() {
+    cat <<EOF
+Usage: $PROG [command] [filter]
+
+  (none)        PCI device tree
+  list [F]      Flat list, optional filter (e.g. VGA, Network, Audio)
+  usb           USB device tree
+  drivers       Device -> bound driver map
+  gpu|net|storage|usb   Filter by class
+  -h, --help    Show this help
+EOF
+}
+
+have_lspci() {
+    command -v "$LSPCI" >/dev/null 2>&1 || {
+        echo "$PROG: pciutils not installed (sudo pacman -S pciutils)" >&2; return 2; }
+}
+have_lsusb() {
+    command -v "$LSUSB" >/dev/null 2>&1 || {
+        echo "$PROG: usbutils not installed (sudo pacman -S usbutils)" >&2; return 2; }
+}
+
+# Map a lspci -nn class line to our filter names
+class_match() {
+    local line="$1" want="$2"
+    case "$want" in
+        gpu)     echo "$line" | grep -qiE 'VGA|3D|Display' ;;
+        net)     echo "$line" | grep -qiE 'Ethernet|Network|Wireless|802\.11' ;;
+        storage) echo "$line" | grep -qiE 'SATA|SCSI|NVMe|RAID|Mass storage|USB.*storage' ;;
+        usb)     echo "$line" | grep -qiE 'USB' ;;
+        *)       return 1 ;;
+    esac
+}
+
+cmd_tree() {
+    have_lspci || return 2
+    "$LSPCI" -tvnn 2>/dev/null || "$LSPCI" -tv 2>/dev/null
+}
+
+cmd_list() {
+    have_lspci || return 2
+    local filter="${1:-}"
+    if [[ -n "$filter" ]]; then
+        "$LSPCI" -nn 2>/dev/null | grep -i "$filter"
+    else
+        "$LSPCI" -nn 2>/dev/null | head -60
+    fi
+}
+
+cmd_usb() {
+    have_lsusb || return 2
+    "$LSUSB" -tv 2>/dev/null || "$LSUSB" 2>/dev/null
+}
+
+cmd_drivers() {
+    have_lspci || return 2
+    for d in "$SYSFS_PCI"/*/; do
+        local dev drv
+        dev=$(basename "$d")
+        drv=$(basename "$(readlink "$d/driver" 2>/dev/null)" 2>/dev/null || echo "-")
+        local desc
+        desc=$("$LSPCI" -s "$dev" 2>/dev/null || echo "$dev")
+        printf '%-12s %-20s %s\n' "$dev" "$drv" "$desc"
+    done | sort -k2
+}
+
+cmd_class() {
+    have_lspci || return 2
+    local want="$1"
+    "$LSPCI" -tvnn 2>/dev/null | grep -B1 -A6 "$want" || \
+        "$LSPCI" -nn 2>/dev/null | grep -iE "$(case $want in gpu) echo 'VGA|3D|Display';; net) echo 'Ethernet|Network|Wireless';; storage) echo 'SATA|SCSI|NVMe|RAID';; usb) echo 'USB';; esac)"
+}
+
+case "${1:-tree}" in
+    ""|tree)   cmd_tree ;;
+    list)     shift; cmd_list "$@" ;;
+    usb)      cmd_usb ;;
+    drivers)  cmd_drivers ;;
+    gpu|net|storage) cmd_class "$1" ;;
+    -h|--help|help) usage; exit 0 ;;
+    *) echo "$PROG: unknown command: $1" >&2; usage >&2; exit 1 ;;
+esac
