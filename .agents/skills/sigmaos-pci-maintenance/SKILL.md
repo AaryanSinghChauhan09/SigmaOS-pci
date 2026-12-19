@@ -1,6 +1,6 @@
 ---
 name: sigmaos-pci-maintenance
-description: Maintain SigmaOS-pci (sigmaos): PCI/USB device inspector — tree, drivers, class filters.
+description: "Maintain SigmaOS-pci (sigmaos): PCI/USB device inspector — tree, drivers, class filters."
 ---
 
 # SigmaOS-pci Maintenance & Parity Skill
