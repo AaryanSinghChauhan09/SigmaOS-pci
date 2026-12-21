@@ -4,7 +4,7 @@ PCI/USB device inspector — tree, drivers, class filters.
 
 ## Overview
 
-`SigmaOS-pci` is a SigmaOS component repository. It follows the fleet-wide
+`SigmaOS-pci` — PCI/USB device inspector — tree, drivers, class filters. It follows the fleet-wide
 engineering principles: single responsibility, fail-fast errors, secure
 defaults, tested code, and SigmaOS identity only.
 
