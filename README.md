@@ -24,6 +24,23 @@ Exit code: 0 ok, 1 usage, 2 pciutils/usbutils missing.
 
 bash -n clean; live lspci tree verified
 
+## Quick start
+
+```sh
+cargo build --release
+cargo run --release -- --help
+# or install: cargo install --path .
+```
+
+```sh
+./sigmaos-pci --help
+```
+
+## What's next
+
+- Regression-watch: keep parity audits green, respond to fleet issues, and document behavior changes in `wiki/`.
+- Agent entry points: `AGENTS.md` (rules), `STATUS.md` (current state + fleet connections), `COMPONENT.toml` (contract), `wiki/` (full docs).
+
 ## Build & Test
 
 ```sh
