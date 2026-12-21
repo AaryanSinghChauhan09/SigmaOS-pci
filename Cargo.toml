@@ -3,7 +3,7 @@ name = "sigmaos-pci"
 version = "0.1.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
-description = "SigmaOS component: SigmaOS-pci"
+description = "PCI/USB device inspector â tree, drivers, class filters."
 [[bin]]
 name = "sigmaos-pci"
 path = "src/main.rs"
