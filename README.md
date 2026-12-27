@@ -1,41 +1,33 @@
 # SigmaOS-pci
 
-- **Description:** PCI/USB device inspector — pure sysfs, pci.ids name resolution.
+- **Description:** PCI/USB device inspector — tree, drivers, class filters.
 - **Kind:** system_tool
-- **Language:** Shell · **Maturity:** Stable
+- **Language:** shell · **Maturity:** Stable
 - **Implementation:** shell tool(s): `sigmaos-pci`
 - **Tests:** `tests/` present
 - **Provides:** `hardware_monitoring`
 
-## What it does
-
-Reads `/sys/bus/pci/devices` and `/sys/bus/usb/devices` directly —
-no pciutils/usbutils dependency.
-
-- `list [filter]` — flat device table (slot, decoded class, vendor:device,
-  pci.ids name, bound driver)
-- `tree` (default) — devices grouped by PCI bus
-- `usb` — USB device list (idVendor/idProduct, product, manufacturer)
-- `drivers` — PCI device → bound kernel driver map
-- `gpu|net|storage` — class-code filters (VGA/3D/display, Ethernet/
-  network/wireless, mass-storage/SATA/NVMe)
-- Name resolution via `pci.ids` (`/usr/share/hwdata/pci.ids`,
-  `/usr/share/misc/pci.ids`, `/usr/share/pci.ids`) — 2026 unquoted
-  format; falls back to hex vendor:device when IDs are unknown.
-- `SIGMAOS_SYSFS` overrides the sysfs root (default `/sys`).
-
 ## CLI
 
 ```
-sigmaos-pci [tree|list [F]|usb|drivers|gpu|net|storage] [args]
--h, --help    Show this help
+Usage: $PROG [command] [filter]
 
-Exit code: 0 ok, 1 usage, 2 sysfs unavailable.
+  (none)        PCI device list grouped by bus
+  list [F]      Flat list, optional filter (e.g. VGA, Network, Audio, 8086)
+  usb           USB device list (idVendor/idProduct/product/manufacturer)
+  drivers       PCI device -> bound driver map
+  gpu|net|storage     Filter by PCI class
+  -h, --help    Show this help
+
+Reads $PCI_DEV and $USB_DEV. Names resolved via pci.ids
+(${PCI_IDS:-not found — hex IDs shown}).
 ```
 
 ## Test evidence
 
-bash -n clean; live list/tree/usb/drivers/gpu/net/filter/unknown-cmd verified
+bash -n clean; live lspci tree verified
+
+## Quick start
 
 ```sh
 ./sigmaos-pci --help
@@ -49,7 +41,8 @@ bash -n clean; live list/tree/usb/drivers/gpu/net/filter/unknown-cmd verified
 ## Build & Test
 
 ```sh
-(no build recipe — see AGENTS.md)
+bash -n sigmaos-pci
+./sigmaos-pci
 ```
 
 ## Agent notes
