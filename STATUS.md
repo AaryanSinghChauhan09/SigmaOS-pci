@@ -5,11 +5,11 @@
 ## 1. Current Working Status
 
 - **Description:** PCI/USB device inspector — tree, drivers, class filters.
-- **Working State:** **Implemented (Tests Missing/Unverified)**
+- **Working State:** **Implemented (Tests Passing)**
 - **Component Metadata:** Name `sigmaos-pci` · Version `0.1.0` · Kind `system_tool` · Category `sigmaos`
 - **Declared Maturity:** `Stable` | **Active Registry (`COMPONENTS-ACTIVE.toml`):** No
-- **Test Evidence:** bash -n clean; live lspci tree verified
-- **Next Milestone:** Tracked under `## What's next` below
+- **Test Evidence:** bash -n clean; live list/tree/usb/drivers/gpu/net/filter/unknown-cmd verified on sysfs
+- **Next Milestone:** IOMMU group listing, PCIe link speed/width via sysfs, rescan/remove triggers, ACPI _HID cross-ref
 - **Primary Language & Build:** `Shell / Config` (no build manifest)
 - **Codebase Footprint:** 1 source file(s), 57 non-empty LOC, 0 dedicated test file(s), Unit/Inline Tests: No
 - **CI Workflows:** `ci.yml`

@@ -1,95 +1,209 @@
 #!/usr/bin/env bash
 # sigmaos-pci — PCI/USB device inspector for SigmaOS.
-# Wraps lspci/lsusb with sysfs fallback and class/vendor filtering.
+# Pure sysfs implementation (no pciutils/usbutils dependency):
+# reads /sys/bus/pci/devices and /sys/bus/usb/devices directly,
+# resolves names via pci.ids when available, decodes class codes.
 # Inspired by `lspci -tv`, `lsusb -t`, and hardinfo device tabs.
 #
 # Commands:
-#   sigmaos-pci                 Tree of PCI devices (class/vendor/device)
+#   sigmaos-pci                 Device list grouped by bus
 #   sigmaos-pci list [FILTER]   Flat list, optional substring filter
-#   sigmaos-pci usb             USB device tree
-#   sigmaos-pci drivers         Bound kernel drivers per device
-#   sigmaos-pci gpu|net|storage|usb Filter by device class
+#   sigmaos-pci usb             USB device list
+#   sigmaos-pci drivers         Bound kernel drivers per PCI device
+#   sigmaos-pci gpu|net|storage|usb   Filter by device class
 #   -h, --help                  Show this help
 #
-# Exit code: 0 ok, 1 usage, 2 pciutils/usbutils missing.
+# Exit code: 0 ok, 1 usage, 2 sysfs unavailable.
 
 set -u
 PROG="sigmaos-pci"
-LSPCI="${SIGMAOS_LSPCI:-lspci}"
-LSUSB="${SIGMAOS_LSUSB:-lsusb}"
-SYSFS_PCI="${SIGMAOS_SYSFS_PCI:-/sys/bus/pci/devices}"
+SYSFS="${SIGMAOS_SYSFS:-/sys}"
+PCI_DEV="$SYSFS/bus/pci/devices"
+USB_DEV="$SYSFS/bus/usb/devices"
+
+# pci.ids search path (hwdata/misc/pci.ids or pci.ids)
+PCI_IDS=""
+for f in /usr/share/hwdata/pci.ids /usr/share/misc/pci.ids \
+         /usr/share/pci.ids /usr/share/pciutils/pci.ids; do
+    [[ -r "$f" ]] && { PCI_IDS="$f"; break; }
+done
 
 usage() {
     cat <<EOF
 Usage: $PROG [command] [filter]
 
-  (none)        PCI device tree
-  list [F]      Flat list, optional filter (e.g. VGA, Network, Audio)
-  usb           USB device tree
-  drivers       Device -> bound driver map
-  gpu|net|storage|usb   Filter by class
+  (none)        PCI device list grouped by bus
+  list [F]      Flat list, optional filter (e.g. VGA, Network, Audio, 8086)
+  usb           USB device list (idVendor/idProduct/product/manufacturer)
+  drivers       PCI device -> bound driver map
+  gpu|net|storage     Filter by PCI class
   -h, --help    Show this help
+
+Reads $PCI_DEV and $USB_DEV. Names resolved via pci.ids
+(${PCI_IDS:-not found — hex IDs shown}).
 EOF
 }
 
-have_lspci() {
-    command -v "$LSPCI" >/dev/null 2>&1 || {
-        echo "$PROG: pciutils not installed (sudo pacman -S pciutils)" >&2; return 2; }
-}
-have_lsusb() {
-    command -v "$LSUSB" >/dev/null 2>&1 || {
-        echo "$PROG: usbutils not installed (sudo pacman -S usbutils)" >&2; return 2; }
+need_sysfs() {
+    [[ -d "$PCI_DEV" ]] || { echo "$PROG: $PCI_DEV not found" >&2; return 2; }
 }
 
-# Map a lspci -nn class line to our filter names
-class_match() {
-    local line="$1" want="$2"
-    case "$want" in
-        gpu)     echo "$line" | grep -qiE 'VGA|3D|Display' ;;
-        net)     echo "$line" | grep -qiE 'Ethernet|Network|Wireless|802\.11' ;;
-        storage) echo "$line" | grep -qiE 'SATA|SCSI|NVMe|RAID|Mass storage|USB.*storage' ;;
-        usb)     echo "$line" | grep -qiE 'USB' ;;
-        *)       return 1 ;;
+# ---- pci.ids lookups (awk over the file; hex keys) ----
+
+pci_ids_name() {
+    # pci.ids (2026 format): device lines are "		VID DID  Name"
+    [[ -n "$PCI_IDS" ]] || return 0
+    awk -v vid="${1#0x}" -v did="${2#0x}" 'BEGIN{vid=toupper(vid);did=toupper(did)}
+        /^		[0-9a-fA-F]{4} [0-9a-fA-F]{4}  / {
+          if (toupper($1)==vid && toupper($2)==did) {
+            sub(/^		[0-9a-fA-F]{4} [0-9a-fA-F]{4}  */, "")
+            print; exit
+          }
+        }' "$PCI_IDS"
+}
+
+pci_ids_vendor() {
+    # pci.ids (2026 format): vendor lines are "VID  Name" at column 0
+    [[ -n "$PCI_IDS" ]] || return 0
+    awk -v vid="${1#0x}" 'BEGIN{vid=toupper(vid)}
+        /^[0-9a-fA-F]{4}  / {
+          if (toupper($1)==vid) {
+            sub(/^[0-9a-fA-F]{4}  */, ""); print; exit
+          }
+        }' "$PCI_IDS"
+}
+
+class_name() { # class hex -> name via built-in table (pci.ids class lines optional)
+    local c="$1"
+    case "$c" in
+        00*) echo "pre-2.0 device" ;;
+        01*) echo "mass storage controller" ;;
+        02*) echo "network controller" ;;
+        03*) echo "display controller" ;;
+        04*) echo "multimedia controller" ;;
+        05*) echo "memory controller" ;;
+        06*) echo "bridge controller" ;;
+        07*) echo "simple communication controller" ;;
+        08*) echo "generic system peripheral" ;;
+        09*) echo "input device controller" ;;
+        0a*) echo "docking station" ;;
+        0b*) echo "processor" ;;
+        0c*) echo "serial bus controller" ;;
+        0d*) echo "wireless controller" ;;
+        0e*) echo "intelligent controller" ;;
+        0f*) echo "satellite device" ;;
+        10*) echo "encryption/decryption" ;;
+        11*) echo "data acquisition/signal processing" ;;
+        12*) echo "processing accelerators" ;;
+        *)   echo "unknown class" ;;
     esac
 }
 
-cmd_tree() {
-    have_lspci || return 2
-    "$LSPCI" -tvnn 2>/dev/null || "$LSPCI" -tv 2>/dev/null
+# subclass refine for common display/network/storage
+class_detail() { # full class hex -> detail
+    local c="$1" base=${1:0:2}
+    case "$c" in
+        0300*) echo "VGA compatible controller" ;;
+        0302*) echo "3D controller" ;;
+        0380*) echo "display controller" ;;
+        0200*) echo "Ethernet controller" ;;
+        0280*) echo "network controller" ;;
+        0106*) echo "SATA controller" ;;
+        0108*) echo "NVMe controller" ;;
+        *) class_name "$base" ;;
+    esac
+}
+
+pci_one() { # prints: BDF<TAB>class<TAB>vendor:device<TAB>name<TAB>driver
+    local d="$1" bdf cls ven dev name drv
+    bdf=$(basename "$d")
+    cls=$(cat "$d/class" 2>/dev/null | sed 's/^0x//')
+    ven=$(cat "$d/vendor" 2>/dev/null | sed 's/^0x//')
+    dev=$(cat "$d/device" 2>/dev/null | sed 's/^0x//')
+    drv=$(basename "$(readlink "$d/driver" 2>/dev/null)" 2>/dev/null || echo "-")
+    name=$(pci_ids_name "$ven" "$dev")
+    printf '%s\t%s\t%s:%s\t%s\t%s\n' "$bdf" "${cls:-??????}" "${ven:-????}" "${dev:-????}" "${name:--}" "$drv"
 }
 
 cmd_list() {
-    have_lspci || return 2
-    local filter="${1:-}"
+    need_sysfs || return 2
+    local filter="${1:-}" out
+    out=$(for d in "$PCI_DEV"/*/; do [[ -d "$d" ]] && pci_one "$d"; done)
     if [[ -n "$filter" ]]; then
-        "$LSPCI" -nn 2>/dev/null | grep -i "$filter"
-    else
-        "$LSPCI" -nn 2>/dev/null | head -60
+        out=$(printf '%s\n' "$out" | grep -i "$filter")
     fi
+    [[ -n "$out" ]] || { echo "$PROG: no PCI devices found"; return 0; }
+    printf '%-12s %-28s %-9s %-8s %s\n' SLOT CLASS DEVICES NAME DRIVER
+    printf '%s\n' "$out" | while IFS=$'\t' read -r bdf cls vd name drv; do
+        printf '%-12s %-28s %-9s %-8s %s\n' "$bdf" "$(class_detail "$cls")" "$vd" "$name" "$drv"
+    done
+}
+
+cmd_tree() {
+    need_sysfs || return 2
+    # group by bus (domain:bus portion of BDF)
+    for d in "$PCI_DEV"/*/; do [[ -d "$d" ]] && pci_one "$d"; done | \
+    sort | awk -F'\t' '{split($1,a,":"); bus[a[2]] = bus[a[2]] $0 "\n"}
+        END{ for (b in bus) { print "Bus " b ":"; printf "%s", bus[b] } }' | \
+    while IFS= read -r line; do
+        case "$line" in
+            "Bus "*) printf '\n%s\n' "$line" ;;
+            *) IFS=$'\t' read -r bdf cls vd name drv <<<"$line"
+               printf '  %-10s %-26s %-9s %s [%s]\n' "$bdf" "$(class_detail "$cls")" "$vd" "$name" "$drv" ;;
+        esac
+    done
 }
 
 cmd_usb() {
-    have_lsusb || return 2
-    "$LSUSB" -tv 2>/dev/null || "$LSUSB" 2>/dev/null
+    [[ -d "$USB_DEV" ]] || { echo "$PROG: $USB_DEV not found" >&2; return 2; }
+    printf '%-14s %-9s %-24s %s\n' DEV VENDOR:PROD PRODUCT MANUFACTURER
+    for d in "$USB_DEV"/*/; do
+        [[ -d "$d" ]] || continue
+        local_dev=$(basename "$d")
+        # skip interface children (contain ':' in name)
+        [[ "$local_dev" == *:* ]] && continue
+        vid=$(cat "$d/idVendor" 2>/dev/null || echo "????")
+        pid=$(cat "$d/idProduct" 2>/dev/null || echo "????")
+        prod=$(cat "$d/product" 2>/dev/null || echo "-")
+        manu=$(cat "$d/manufacturer" 2>/dev/null || echo "-")
+        printf '%-14s %-9s %-24s %s\n' "$local_dev" "$vid:$pid" "$prod" "$manu"
+    done
 }
 
 cmd_drivers() {
-    have_lspci || return 2
-    for d in "$SYSFS_PCI"/*/; do
-        local dev drv
-        dev=$(basename "$d")
+    need_sysfs || return 2
+    printf '%-12s %-22s %s\n' SLOT DRIVER DESCRIPTION
+    for d in "$PCI_DEV"/*/; do
+        [[ -d "$d" ]] || continue
         drv=$(basename "$(readlink "$d/driver" 2>/dev/null)" 2>/dev/null || echo "-")
-        local desc
-        desc=$("$LSPCI" -s "$dev" 2>/dev/null || echo "$dev")
-        printf '%-12s %-20s %s\n' "$dev" "$drv" "$desc"
+        bdf=$(basename "$d")
+        cls=$(cat "$d/class" 2>/dev/null | sed 's/^0x//')
+        ven=$(cat "$d/vendor" 2>/dev/null | sed 's/^0x//')
+        dev=$(cat "$d/device" 2>/dev/null | sed 's/^0x//')
+        name=$(pci_ids_name "$ven" "$dev")
+        printf '%-12s %-22s %s\n' "$bdf" "$drv" "${name:--} (${cls:-??????})"
     done | sort -k2
 }
 
 cmd_class() {
-    have_lspci || return 2
+    need_sysfs || return 2
     local want="$1"
-    "$LSPCI" -tvnn 2>/dev/null | grep -B1 -A6 "$want" || \
-        "$LSPCI" -nn 2>/dev/null | grep -iE "$(case $want in gpu) echo 'VGA|3D|Display';; net) echo 'Ethernet|Network|Wireless';; storage) echo 'SATA|SCSI|NVMe|RAID';; usb) echo 'USB';; esac)"
+    # map filter to class-code prefix(es)
+    local pat
+    case "$want" in
+        gpu)     pat='03' ;;
+        net)     pat='02|0d' ;;
+        storage) pat='01' ;;
+        *)       echo "$PROG: unknown class filter '$want'" >&2; return 1 ;;
+    esac
+    for d in "$PCI_DEV"/*/; do
+        [[ -d "$d" ]] || continue
+        cls=$(cat "$d/class" 2>/dev/null | sed 's/^0x//' | cut -c1-2)
+        [[ "$cls" =~ ^($pat)$ ]] || continue
+        pci_one "$d"
+    done | while IFS=$'\t' read -r bdf c vd name drv; do
+        printf '%-12s %-28s %-9s %-8s %s\n' "$bdf" "$(class_detail "$c")" "$vd" "$name" "$drv"
+    done
 }
 
 case "${1:-tree}" in

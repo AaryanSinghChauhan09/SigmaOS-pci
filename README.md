@@ -1,34 +1,41 @@
 # SigmaOS-pci
 
-- **Description:** PCI/USB device inspector — tree, drivers, class filters.
+- **Description:** PCI/USB device inspector — pure sysfs, pci.ids name resolution.
 - **Kind:** system_tool
-- **Language:** Rust · **Maturity:** Stable
-- **Implementation:** Rust crate — 1 source file(s), ~50 non-empty LOC + shell tool(s): `sigmaos-pci`
+- **Language:** Shell · **Maturity:** Stable
+- **Implementation:** shell tool(s): `sigmaos-pci`
 - **Tests:** `tests/` present
 - **Provides:** `hardware_monitoring`
+
+## What it does
+
+Reads `/sys/bus/pci/devices` and `/sys/bus/usb/devices` directly —
+no pciutils/usbutils dependency.
+
+- `list [filter]` — flat device table (slot, decoded class, vendor:device,
+  pci.ids name, bound driver)
+- `tree` (default) — devices grouped by PCI bus
+- `usb` — USB device list (idVendor/idProduct, product, manufacturer)
+- `drivers` — PCI device → bound kernel driver map
+- `gpu|net|storage` — class-code filters (VGA/3D/display, Ethernet/
+  network/wireless, mass-storage/SATA/NVMe)
+- Name resolution via `pci.ids` (`/usr/share/hwdata/pci.ids`,
+  `/usr/share/misc/pci.ids`, `/usr/share/pci.ids`) — 2026 unquoted
+  format; falls back to hex vendor:device when IDs are unknown.
+- `SIGMAOS_SYSFS` overrides the sysfs root (default `/sys`).
 
 ## CLI
 
 ```
-sigmaos-pci                 Tree of PCI devices (class/vendor/device)
-  sigmaos-pci list [FILTER]   Flat list, optional substring filter
-  sigmaos-pci usb             USB device tree
-  sigmaos-pci drivers         Bound kernel drivers per device
-  sigmaos-pci gpu|net|storage|usb Filter by device class
-  -h, --help                  Show this help
+sigmaos-pci [tree|list [F]|usb|drivers|gpu|net|storage] [args]
+-h, --help    Show this help
 
-Exit code: 0 ok, 1 usage, 2 pciutils/usbutils missing.
+Exit code: 0 ok, 1 usage, 2 sysfs unavailable.
 ```
 
 ## Test evidence
 
-bash -n clean; live lspci tree verified
-
-## Quick start
-
-```sh
-(no build recipe — see AGENTS.md)
-```
+bash -n clean; live list/tree/usb/drivers/gpu/net/filter/unknown-cmd verified
 
 ```sh
 ./sigmaos-pci --help
