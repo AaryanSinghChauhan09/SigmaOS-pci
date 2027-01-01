@@ -71,7 +71,7 @@ Maintainer: SigmaOS Contributors <sigmaos@users.noreply.github.com>
 Section: utils
 Priority: optional
 Description: PCI/USB device inspector — tree, drivers, class filters.
- PCI/USB device inspector — tree, drivers, class filters.
+ SigmaOS component: PCI/USB device inspector — tree, drivers, class filters.
 CTL
 
 PKG_DESC="$(sed -n 's/^Description: //p' "${STAGE}/DEBIAN/control" | head -1)"
