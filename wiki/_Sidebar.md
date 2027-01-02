@@ -1,6 +1,7 @@
 ## SigmaOS-pci
 
 - [Home](Home.md)
+- [Development-Plan](Development-Plan.md) — SigmaOS-pci — Development Plan
 - [pci_Wiki](pci_Wiki.md) — SigmaOS-pci Component Wiki
 
 ## Fleet
